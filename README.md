@@ -108,6 +108,29 @@ claude mcp add pyocd-debug -- uv --directory /path/to/pyocd-debug-mcp run pyocd-
 
 > 💡 将 `/path/to/pyocd-debug-mcp` 替换为你的实际路径。Windows 下使用 `\\` 或 `/` 均可。
 
+### 访问档位
+
+在 MCP 服务配置的 `env` 中设置 `PYOCD_MCP_ACCESS`。未设置时默认为 `flash`。
+
+- `observe`：
+  - 可以查看探针和会话状态、读取目标数据、读取 RTT、校验 Flash。
+  - 连接时必须显式传入 `connect_mode="attach"`。以 attach 连接时不开启故障向量捕获，目标出故障也不会被停核。
+  - `pyocd_debug_sample_variable` 带 `halt_on_read=true` 时需要 `debug` 档。
+- `debug`：包含 `observe` 的操作，并允许停核连接、控制目标、写寄存器和内存、管理断点与监视点、分析故障和写入 RTT。
+- `flash`：包含 `debug` 的操作，并允许烧录和擦除 Flash。
+
+```json
+{
+  "mcpServers": {
+    "pyocd-debug": {
+      "command": "uv",
+      "args": ["--directory", "/path/to/pyocd-debug-mcp", "run", "pyocd-debug-mcp"],
+      "env": {"PYOCD_MCP_ACCESS": "observe"}
+    }
+  }
+}
+```
+
 ## 🛠️ 工具列表（58 个）
 
 ### 项目配置
@@ -123,8 +146,8 @@ claude mcp add pyocd-debug -- uv --directory /path/to/pyocd-debug-mcp run pyocd-
 | 工具名 | 说明 |
 |--------|------|
 | `pyocd_probe_list` | 列出所有已连接的 CMSIS-DAP 调试探针 |
-| `pyocd_probe_info` | 获取指定探针详细信息 |
-| `pyocd_session_connect` | 连接探针并打开调试会话 |
+| `pyocd_probe_info` | 获取探针信息、CMSIS-DAP 的版本和能力，以及按序列号匹配的 COM 口 |
+| `pyocd_session_connect` | 显式关闭自动解锁。默认 `connect_mode="halt"`，可用 `attach` 连接运行中的目标 |
 | `pyocd_session_disconnect` | 断开调试会话，释放探针 |
 | `pyocd_session_status` | 查看当前会话状态 |
 
@@ -133,7 +156,7 @@ claude mcp add pyocd-debug -- uv --directory /path/to/pyocd-debug-mcp run pyocd-
 | 工具名 | 说明 |
 |--------|------|
 | `pyocd_flash_program` | 烧录固件（.hex / .bin / .elf / .axf），烧录 ELF/AXF 自动附加符号 |
-| `pyocd_flash_erase` | 擦除 Flash |
+| `pyocd_flash_erase` | 必须指定 `chip_erase`。设为 `true` 时整片擦除，设为 `false` 时按 `addresses` 中的地址或范围擦除扇区 |
 | `pyocd_flash_verify` | 🆕 校验 Flash 内容是否与固件文件一致（逐段对比） |
 
 ### 目标控制
@@ -396,6 +419,7 @@ pyocd-debug-mcp/
 ## ⚙️ 支持的硬件
 
 - **调试探针**: 所有 CMSIS-DAP 兼容探针（DAPLink、STLINK via pyOCD、J-Link via pyOCD）
+- [塔克无线 DAP 调试下载器](docs/hardware/xtark-wireless-dap.md)
 - **MCU**: pyOCD 支持的 206+ 种芯片，包括：
   - **HDSC/XHSC**: HC32F460、HC32F4A0 等
   - **STMicroelectronics**: STM32F0/F1/F2/F3/F4/F7/H7/L0/L4/G0/G4 等

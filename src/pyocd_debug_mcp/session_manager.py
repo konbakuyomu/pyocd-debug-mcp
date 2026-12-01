@@ -92,6 +92,7 @@ class SessionManager:
         probe_id: Optional[str] = None,
         frequency: int = 4_000_000,
         auto_fix_memory_map: bool = True,
+        connect_mode: str = "halt",
     ) -> SessionInfo:
         """Connect to a debug probe and open a session."""
         if self._session is not None:
@@ -102,6 +103,8 @@ class SessionManager:
         options = {
             "frequency": frequency,
             "target_override": target_type,
+            "auto_unlock": False,
+            "connect_mode": connect_mode,
         }
 
         # blocking=False: with no probe attached pyOCD would otherwise wait forever for one
@@ -117,7 +120,19 @@ class SessionManager:
                     "(Keil, EIDE, another pyOCD) is using the probe."
                 )
 
-            session.open()
+            try:
+                session.open()
+            except Exception as e:
+                raise RuntimeError(
+                    f"{e} If the target is read-protected, unlock it manually. "
+                    "Unlocking will mass erase the chip."
+                ) from e
+            if session.target.is_locked():
+                session.close()
+                raise RuntimeError(
+                    "Target is read-protected. Unlock it manually. "
+                    "Unlocking will mass erase the chip."
+                )
             self._session = session
 
             if auto_fix_memory_map:
@@ -126,7 +141,8 @@ class SessionManager:
             # Enable Vector Catch for all fault types so the CPU auto-halts
             # on HardFault/BusFault/MemManage/UsageFault instead of spinning
             # in a dead-loop handler. This is critical for crash detection.
-            self._enable_fault_vector_catch()
+            if connect_mode == "halt":
+                self._enable_fault_vector_catch()
 
             self._info = SessionInfo(
                 probe_id=session.probe.unique_id or "unknown",
@@ -158,8 +174,9 @@ class SessionManager:
         Returns:
             A dict describing what cleanup actions were taken.
         """
+        cleanup_errors: list[str] = []
         if self._session is None:
-            return {"status": "no_session"}
+            return {"status": "no_session", "cleanup_errors": cleanup_errors}
 
         actions: list[str] = []
         target_state = "unknown"
@@ -168,25 +185,21 @@ class SessionManager:
             try:
                 tgt = self._session.target
                 # Clear hardware breakpoints
-                try:
-                    tgt.clear_breakpoint(None)  # type: ignore[arg-type]
-                except Exception:
-                    pass
                 from .tools.breakpoint import _active_breakpoints
-                bp_count = len(_active_breakpoints)
+                bp_count = 0
                 for addr in list(_active_breakpoints):
                     try:
-                        bp_info = _active_breakpoints[addr]
                         tgt.remove_breakpoint(addr)
-                    except Exception:
-                        pass
+                        bp_count += 1
+                    except Exception as e:
+                        cleanup_errors.append(f"remove_breakpoint(0x{addr:08X}): {e}")
                 _active_breakpoints.clear()
                 if bp_count:
                     actions.append(f"cleared {bp_count} breakpoint(s)")
 
                 # Clear watchpoints
                 from .tools.watchpoint import _active_watchpoints
-                wp_count = len(_active_watchpoints)
+                wp_count = 0
                 for addr in list(_active_watchpoints):
                     try:
                         wp_info = _active_watchpoints[addr]
@@ -197,8 +210,9 @@ class SessionManager:
                                 "access_type", "WRITE"
                             ).upper()],
                         )
-                    except Exception:
-                        pass
+                        wp_count += 1
+                    except Exception as e:
+                        cleanup_errors.append(f"remove_watchpoint(0x{addr:08X}): {e}")
                 _active_watchpoints.clear()
                 if wp_count:
                     actions.append(f"cleared {wp_count} watchpoint(s)")
@@ -214,16 +228,19 @@ class SessionManager:
                         target_state = str(state).split(".")[-1].lower()
                 except Exception as e:
                     actions.append(f"resume failed: {e}")
+                    cleanup_errors.append(f"resume target: {e}")
                     target_state = "unknown"
             except Exception as e:
                 actions.append(f"cleanup error: {e}")
+                cleanup_errors.append(f"prepare target for disconnect: {e}")
         else:
             actions.append("target left in current state (resume_on_disconnect=False)")
             try:
                 tgt = self._session.target
                 state = tgt.get_state()
                 target_state = str(state).split(".")[-1].lower()
-            except Exception:
+            except Exception as e:
+                cleanup_errors.append(f"read target state: {e}")
                 target_state = "unknown"
 
         try:
@@ -232,6 +249,7 @@ class SessionManager:
         except Exception as e:
             logger.warning("Error closing session: %s", e)
             actions.append(f"session close error: {e}")
+            cleanup_errors.append(f"close session: {e}")
         finally:
             self._session = None
             self._info = None
@@ -245,6 +263,7 @@ class SessionManager:
             "status": "disconnected",
             "target_state": target_state,
             "actions": actions,
+            "cleanup_errors": cleanup_errors,
         }
 
     @staticmethod

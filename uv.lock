@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = ">=3.10"
 
 [[package]]
@@ -1313,7 +1313,7 @@ wheels = [
 
 [[package]]
 name = "pyocd"
-version = "0.44.0"
+version = "0.46.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "capstone" },
@@ -1334,9 +1334,9 @@ dependencies = [
     { name = "pyyaml" },
     { name = "typing-extensions" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/99/eb/f779689bae5ba430e725f9559301e82140c658c8598d356cfd1076002578/pyocd-0.44.0.tar.gz", hash = "sha256:9e7b8f8364c7d3d8db1d37360e7d749e3f68aa7dc94ddfe62863eb973ef53f47", size = 16356706, upload-time = "2026-04-01T11:50:09.459Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/c0/62/733659ca14879c9bf10e40d2d1a9dc515846a19a881ca6bf8f52b61fccd7/pyocd-0.46.1.tar.gz", hash = "sha256:869ca848e876caaad6212c708d3444b00b95782af3a00e9f191ae6f38c9fffba", size = 16390583, upload-time = "2026-11-02T11:26:07.103Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/ed/c5/9481e436573537b929a0bd5a7b8732861c006b4c014505626a52274e17bd/pyocd-0.44.0-py3-none-any.whl", hash = "sha256:5772c20c496168049986516dfcd4f2c2fb1023a508c06c327e24687dd9690c73", size = 14783170, upload-time = "2026-04-01T11:50:04.999Z" },
+    { url = "https://files.pythonhosted.org/packages/0a/c2/76ae8c90a0c20eb2cf1e3c8573cf73915d009ac7880ae524ed506d04a068/pyocd-0.46.1-py3-none-any.whl", hash = "sha256:82e44dfff3ee00c525256249ace4ebd74da3aa8ec2e10a8d0d3909b58b1b9f7e", size = 14811851, upload-time = "2026-11-02T11:26:03.211Z" },
 ]
 
 [[package]]
@@ -1349,6 +1349,7 @@ dependencies = [
     { name = "pydantic" },
     { name = "pyelftools" },
     { name = "pyocd" },
+    { name = "pyserial" },
 ]
 
 [package.optional-dependencies]
@@ -1369,6 +1370,7 @@ requires-dist = [
     { name = "pydantic", specifier = ">=2.0.0" },
     { name = "pyelftools", specifier = ">=0.29" },
     { name = "pyocd", specifier = ">=0.36" },
+    { name = "pyserial", specifier = ">=3.5" },
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=8.0.0" },
     { name = "pytest-asyncio", marker = "extra == 'dev'", specifier = ">=0.23.0" },
     { name = "ruff", marker = "extra == 'dev'" },
@@ -1382,6 +1384,15 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/e8/52/d87eba7cb129b81563019d1679026e7a112ef76855d6159d24754dbd2a51/pyperclip-1.11.0.tar.gz", hash = "sha256:244035963e4428530d9e3a6101a1ef97209c6825edab1567beac148ccc1db1b6", size = 12185, upload-time = "2025-09-26T14:40:37.245Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/df/80/fc9d01d5ed37ba4c42ca2b55b4339ae6e200b456be3a1aaddf4a9fa99b8c/pyperclip-1.11.0-py3-none-any.whl", hash = "sha256:299403e9ff44581cb9ba2ffeed69c7aa96a008622ad0c46cb575ca75b5b84273", size = 11063, upload-time = "2025-09-26T14:40:36.069Z" },
+]
+
+[[package]]
+name = "pyserial"
+version = "3.5"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/1e/7d/ae3f0a63f41e4d2f6cb66a5b57197850f919f59e558159a4dd3a818f5082/pyserial-3.5.tar.gz", hash = "sha256:3c77e014170dfffbd816e6ffc205e9842efb10be9f58ec16d3e8675b4925cddb", size = 159125, upload-time = "2020-11-23T03:59:15.045Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/07/bc/587a445451b253b285629263eb51c2d8e9bcea4fc97826266d186f96f558/pyserial-3.5-py2.py3-none-any.whl", hash = "sha256:c4451db6ba391ca6ca299fb3ec7bae67a5c55dde170964c7a14ceefec02f2cf0", size = 90585, upload-time = "2020-11-23T03:59:13.41Z" },
 ]
 
 [[package]]

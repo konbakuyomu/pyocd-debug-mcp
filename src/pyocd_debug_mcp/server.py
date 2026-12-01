@@ -9,6 +9,7 @@ ELF symbol resolution, and SVD peripheral register access.
 import sys
 import asyncio
 import functools
+import os
 import threading
 from pathlib import Path
 
@@ -18,7 +19,7 @@ if str(src_dir) not in sys.path:
     sys.path.insert(0, str(src_dir))
 
 from fastmcp import FastMCP, Context
-from typing import Annotated, Optional
+from typing import Annotated, Literal, Optional
 
 try:
     from pyocd_debug_mcp.session_manager import session_mgr
@@ -61,6 +62,24 @@ def _error(msg: str) -> str:
     return _json({"error": msg})
 
 
+def _check_access(tool: str, required: str) -> str | None:
+    levels = ("observe", "debug", "flash")
+    configured = os.environ.get("PYOCD_MCP_ACCESS", "flash")
+    if configured not in levels:
+        message = "Invalid PYOCD_MCP_ACCESS; use observe, debug, or flash."
+    elif levels.index(configured) < levels.index(required):
+        message = f"{tool} requires {required} access."
+    else:
+        return None
+    return _json({
+        "error": message,
+        "error_type": "access_denied",
+        "tool": tool,
+        "required": required,
+        "configured": configured,
+    })
+
+
 # ─── Probe access ────────────────────────────────────────────────────────────
 #
 # Tools that only call (blocking) pyOCD code are plain functions: FastMCP runs them in
@@ -85,10 +104,17 @@ def _acquire_probe() -> None:
         )
 
 
-def _exclusive(fn):
+def _exclusive(fn=None, *, required: str | None = None):
     """Run a synchronous tool while holding the probe."""
+    if fn is None:
+        return functools.partial(_exclusive, required=required)
+
     @functools.wraps(fn)
     def wrapper(*args, **kwargs):
+        if required is not None:
+            tool = f"pyocd_{fn.__name__.removeprefix('tool_')}"
+            if denied := _check_access(tool, required):
+                return denied
         try:
             _acquire_probe()
         except ProbeBusy as e:
@@ -139,7 +165,7 @@ def tool_probe_list() -> str:
 
 @mcp.tool(
     name="pyocd_probe_info",
-    description="Get detailed information about a specific debug probe.",
+    description="Get probe details, including CMSIS-DAP capabilities and the matching serial port.",
 )
 @_exclusive
 def tool_probe_info(
@@ -166,20 +192,29 @@ def tool_session_connect(
     target_type: Annotated[str, "Target MCU type (e.g. 'hc32f460xe', 'hc32f4a0pi')"],
     probe_id: Annotated[Optional[str], "Probe unique ID. Omit to use first available."] = None,
     frequency: Annotated[int, "SWD clock frequency in Hz (default 4MHz)"] = 4_000_000,
+    connect_mode: Annotated[Literal["halt", "attach"], "Halt on connect or attach to a running target"] = "halt",
 ) -> str:
+    required = "debug" if connect_mode == "halt" else "observe"
+    if denied := _check_access("pyocd_session_connect", required):
+        return denied
     try:
         info = session_mgr.connect(
             target_type=target_type,
             probe_id=probe_id,
             frequency=frequency,
+            connect_mode=connect_mode,
         )
-        return _json({
+        result = {
             "status": "connected",
             "probe_id": info.probe_id,
             "target": info.target_type,
             "frequency": info.frequency,
-            "vector_catch": "all_faults (HardFault/BusFault/MemManage/UsageFault/SecureFault auto-halt + lockup detection)",
-        })
+            "connect_mode": connect_mode,
+            "auto_unlock": False,
+        }
+        if connect_mode == "halt":
+            result["vector_catch"] = "all_faults (HardFault/BusFault/MemManage/UsageFault/SecureFault auto-halt + lockup detection)"
+        return _json(result)
     except Exception as e:
         return _error(f"Connection failed: {e}")
 
@@ -204,6 +239,8 @@ def tool_session_disconnect(
         )
         if result.get("status") == "no_session":
             result["note"] = "No active session to disconnect."
+        elif result["cleanup_errors"]:
+            result["note"] = "See actions and cleanup_errors for the disconnect result."
         elif resume_on_disconnect:
             result["note"] = (
                 "Target resumed and session closed. MCU is running normally. "
@@ -261,6 +298,8 @@ async def tool_flash_program(
     erase: Annotated[bool, "Erase flash before programming (default True)"] = True,
     ctx: Context = None,
 ) -> str:
+    if denied := _check_access("pyocd_flash_program", "flash"):
+        return denied
     from pathlib import Path
     from pyocd.flash.file_programmer import FileProgrammer
 
@@ -325,9 +364,14 @@ async def tool_flash_program(
     ),
 )
 async def tool_flash_erase(
-    chip_erase: Annotated[bool, "True for full chip erase, False for sector erase"] = True,
+    chip_erase: Annotated[bool, "True for full chip erase, False for sector erase"],
+    addresses: Annotated[Optional[list[str]], "Required for sector erase. Give addresses or ranges."] = None,
     ctx: Context = None,
 ) -> str:
+    if denied := _check_access("pyocd_flash_erase", "flash"):
+        return denied
+    if not chip_erase and not addresses:
+        return _error("addresses is required for sector erase (chip_erase=false).")
     from pyocd.flash.eraser import FlashEraser
 
     try:
@@ -335,7 +379,7 @@ async def tool_flash_erase(
 
         async def _do_erase():
             eraser = FlashEraser(session_mgr.session, mode)
-            await _probe_call(eraser.erase)
+            await _probe_call(eraser.erase, addresses=addresses)
 
         task = asyncio.create_task(_do_erase())
 
@@ -401,7 +445,7 @@ async def tool_flash_verify(
     name="pyocd_target_halt",
     description="Halt (pause) the target CPU immediately. Returns current PC.",
 )
-@_exclusive
+@_exclusive(required="debug")
 def tool_target_halt() -> str:
     try:
         return _json(target.halt())
@@ -413,7 +457,7 @@ def tool_target_halt() -> str:
     name="pyocd_target_step",
     description="Single-step the target CPU. Target must be halted first.",
 )
-@_exclusive
+@_exclusive(required="debug")
 def tool_target_step(
     count: Annotated[int, "Number of instruction steps (default 1)"] = 1,
 ) -> str:
@@ -427,7 +471,7 @@ def tool_target_step(
     name="pyocd_target_resume",
     description="Resume target execution (run until next breakpoint or halt).",
 )
-@_exclusive
+@_exclusive(required="debug")
 def tool_target_resume() -> str:
     try:
         return _json(target.resume())
@@ -439,7 +483,7 @@ def tool_target_resume() -> str:
     name="pyocd_target_reset",
     description="Reset the target MCU. By default resets and halts at the entry point.",
 )
-@_exclusive
+@_exclusive(required="debug")
 def tool_target_reset(
     halt_after: Annotated[bool, "Halt after reset (default True)"] = True,
 ) -> str:
@@ -481,7 +525,7 @@ def tool_register_read(
     name="pyocd_register_write",
     description="Write a value to a CPU core register.",
 )
-@_exclusive
+@_exclusive(required="debug")
 def tool_register_write(
     name: Annotated[str, "Register name"],
     value: Annotated[int, "Value to write (integer)"],
@@ -528,7 +572,7 @@ def tool_memory_read(
     name="pyocd_memory_write",
     description="Write a value to memory at a given address.",
 )
-@_exclusive
+@_exclusive(required="debug")
 def tool_memory_write(
     address: Annotated[int | str, "Memory address (integer or hex string)"],
     value: Annotated[int, "Value to write (integer)"],
@@ -545,7 +589,7 @@ def tool_memory_write(
     name="pyocd_memory_write_block",
     description="Write a block of bytes to memory.",
 )
-@_exclusive
+@_exclusive(required="debug")
 def tool_memory_write_block(
     address: Annotated[int | str, "Start address (integer or hex string)"],
     data: Annotated[list[int], "List of byte values (0-255)"],
@@ -579,7 +623,7 @@ def tool_memory_dump(
     name="pyocd_breakpoint_set",
     description="Set a hardware breakpoint at an address or symbol name (requires ELF). Supports hw (hardware), sw (software), or auto breakpoint types. Software breakpoints survive across more addresses but are lost on reset; hardware breakpoints are limited in number but don't modify flash.",
 )
-@_exclusive
+@_exclusive(required="debug")
 def tool_breakpoint_set(
     address: Annotated[Optional[int | str], "Breakpoint address (integer or hex string)"] = None,
     symbol: Annotated[Optional[str], "Function/symbol name (requires ELF attached)"] = None,
@@ -599,7 +643,7 @@ def tool_breakpoint_set(
     name="pyocd_breakpoint_clear",
     description="Remove a breakpoint at an address or symbol.",
 )
-@_exclusive
+@_exclusive(required="debug")
 def tool_breakpoint_clear(
     address: Annotated[Optional[int | str], "Breakpoint address (integer or hex string)"] = None,
     symbol: Annotated[Optional[str], "Symbol name"] = None,
@@ -616,7 +660,7 @@ def tool_breakpoint_clear(
     name="pyocd_breakpoint_clear_all",
     description="Remove all active breakpoints.",
 )
-@_exclusive
+@_exclusive(required="debug")
 def tool_breakpoint_clear_all() -> str:
     try:
         return _json(bp_tools.clear_all_breakpoints())
@@ -774,7 +818,7 @@ def tool_svd_read(
     name="pyocd_svd_write",
     description="Write a value to a peripheral register by name.",
 )
-@_exclusive
+@_exclusive(required="debug")
 def tool_svd_write(
     peripheral: Annotated[str, "Peripheral name"],
     register: Annotated[str, "Register name"],
@@ -808,7 +852,7 @@ def tool_svd_list_fields(
         "Example: set_field('GPIOA', 'MODER', 'MODER0', 1) sets pin 0 to output mode."
     ),
 )
-@_exclusive
+@_exclusive(required="debug")
 def tool_svd_set_field(
     peripheral: Annotated[str, "Peripheral name"],
     register: Annotated[str, "Register name"],
@@ -830,7 +874,7 @@ def tool_svd_set_field(
         "Example: update_fields('GPIOA', 'MODER', {'MODER0': 1, 'MODER1': 2})"
     ),
 )
-@_exclusive
+@_exclusive(required="debug")
 def tool_svd_update_fields(
     peripheral: Annotated[str, "Peripheral name"],
     register: Annotated[str, "Register name"],
@@ -871,7 +915,7 @@ def tool_svd_describe(
         "Cortex-M4 typically has 4 DWT comparators available."
     ),
 )
-@_exclusive
+@_exclusive(required="debug")
 def tool_watchpoint_set(
     address: Annotated[int | str, "Memory address to watch (integer or hex string)"],
     size: Annotated[int, "Watched region size: 1, 2, or 4 bytes"] = 4,
@@ -888,7 +932,7 @@ def tool_watchpoint_set(
     name="pyocd_watchpoint_clear",
     description="Remove a watchpoint at the given address.",
 )
-@_exclusive
+@_exclusive(required="debug")
 def tool_watchpoint_clear(
     address: Annotated[int | str, "Watchpoint address to clear (integer or hex string)"],
 ) -> str:
@@ -903,7 +947,7 @@ def tool_watchpoint_clear(
     name="pyocd_watchpoint_clear_all",
     description="Remove all active watchpoints.",
 )
-@_exclusive
+@_exclusive(required="debug")
 def tool_watchpoint_clear_all() -> str:
     try:
         return _json(wp_tools.clear_all_watchpoints())
@@ -945,6 +989,8 @@ async def tool_target_wait_halt(
     ] = None,
     ctx: Context = None,
 ) -> str:
+    if denied := _check_access("pyocd_target_wait_halt", "debug"):
+        return denied
     import time
 
     try:
@@ -1105,7 +1151,7 @@ async def tool_target_wait_halt(
         "for FPU/MSP/PSP context. Call this when target is halted in a fault handler."
     ),
 )
-@_exclusive
+@_exclusive(required="debug")
 def tool_debug_fault_analyze() -> str:
     try:
         result = debug_tools.fault_analyze()
@@ -1163,6 +1209,9 @@ async def tool_debug_sample_variable(
     halt_on_read: Annotated[bool, "Halt target for each read (safer but slower)"] = False,
     ctx: Context = None,
 ) -> str:
+    # Sampling is observe-level, but halting for each read is a debug action.
+    if halt_on_read and (denied := _check_access("pyocd_debug_sample_variable", "debug")):
+        return denied
     import time
 
     try:
@@ -1338,6 +1387,8 @@ async def tool_read_symbol(
 async def tool_target_step_out(
     timeout: Annotated[float, "Max seconds to wait for return (default 10)"] = 10.0,
 ) -> str:
+    if denied := _check_access("pyocd_target_step_out", "debug"):
+        return denied
     import time
 
     try:
@@ -1514,7 +1565,7 @@ def tool_rtt_read(
         "The data string is encoded before sending. Returns bytes written."
     ),
 )
-@_exclusive
+@_exclusive(required="debug")
 def tool_rtt_write(
     data: Annotated[str, "Text data to send"],
     channel: Annotated[int, "Down channel index (default 0)"] = 0,
@@ -1644,7 +1695,6 @@ def _graceful_disconnect():
 def main():
     import atexit
     import signal
-    import os
     import threading
 
     # Configure logging
